@@ -1,0 +1,6 @@
+# Build output (release assets are attached to GitHub Releases instead)
+dist/
+bin/
+obj/
+*.user
+.vs/
