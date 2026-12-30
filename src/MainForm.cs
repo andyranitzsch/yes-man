@@ -9,7 +9,7 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace ClaudeGate
+namespace YesMan
 {
     internal sealed class MainForm : Form
     {
@@ -54,7 +54,7 @@ namespace ClaudeGate
             settings = SettingsStore.Load();
             workerEnabled = settings.enabled;
 
-            Text = "ClaudeGate 0.3.0 - auto-accept waiting Orca prompts" + (dryRun ? " [DRY-RUN]" : "");
+            Text = "YesMan 0.4.0 - auto-accept waiting Orca prompts" + (dryRun ? " [DRY-RUN]" : "");
             Width = 1080;
             Height = 680;
             StartPosition = FormStartPosition.CenterScreen;
@@ -80,7 +80,7 @@ namespace ClaudeGate
 
             worker = new Thread(WorkerLoop);
             worker.IsBackground = true;
-            worker.Name = "ClaudeGateWatcher";
+            worker.Name = "YesManWatcher";
             worker.Start();
             UpdateTrayText();
             UpdateStatusUi();
@@ -170,7 +170,7 @@ namespace ClaudeGate
         private void BuildTray()
         {
             trayMenu = new ContextMenuStrip();
-            var openItem = new ToolStripMenuItem("Open ClaudeGate");
+            var openItem = new ToolStripMenuItem("Open YesMan");
             openItem.Click += delegate { ShowFromTray(); };
             trayMenu.Items.Add(openItem);
             trayEnabledItem = new ToolStripMenuItem();
@@ -190,7 +190,7 @@ namespace ClaudeGate
 
             trayIcon = new NotifyIcon();
             trayIcon.Icon = appIcon != null ? appIcon : SystemIcons.Application;
-            trayIcon.Text = "ClaudeGate";
+            trayIcon.Text = "YesMan";
             trayIcon.ContextMenuStrip = trayMenu;
             trayIcon.Visible = true;
             trayIcon.DoubleClick += delegate { ShowFromTray(); };
@@ -251,7 +251,7 @@ namespace ClaudeGate
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "Could not change startup setting: " + ex.Message, "ClaudeGate", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, "Could not change startup setting: " + ex.Message, "YesMan", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 loading = true;
                 try { chkAutoStart.Checked = IsAutoStartEnabled(); } catch { }
                 loading = false;
@@ -263,7 +263,7 @@ namespace ClaudeGate
             using (var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, false))
             {
                 if (key == null) return false;
-                string value = key.GetValue("ClaudeGate") as string;
+                string value = key.GetValue("YesMan") as string;
                 return !string.IsNullOrEmpty(value);
             }
         }
@@ -273,8 +273,8 @@ namespace ClaudeGate
             using (var key = Registry.CurrentUser.CreateSubKey(RunKeyPath))
             {
                 if (key == null) throw new InvalidOperationException("Could not open the HKCU Run key.");
-                if (enabled) key.SetValue("ClaudeGate", "\"" + Application.ExecutablePath + "\"");
-                else key.DeleteValue("ClaudeGate", false);
+                if (enabled) key.SetValue("YesMan", "\"" + Application.ExecutablePath + "\"");
+                else key.DeleteValue("YesMan", false);
             }
         }
 
@@ -288,7 +288,7 @@ namespace ClaudeGate
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "Could not open log: " + ex.Message, "ClaudeGate", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, "Could not open log: " + ex.Message, "YesMan", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -489,15 +489,15 @@ namespace ClaudeGate
             }
             if (trayIcon != null)
             {
-                string tip = "ClaudeGate: " + (dryRun ? "dry-run" : (workerEnabled ? "ON" : "PAUSED"));
+                string tip = "YesMan: " + (dryRun ? "dry-run" : (workerEnabled ? "ON" : "PAUSED"));
                 if (tip.Length > 63) tip = tip.Substring(0, 63);
                 trayIcon.Text = tip;
             }
             if (overlay != null && !overlay.IsDisposed)
             {
                 string text = dryRun
-                    ? "ClaudeGate DRY-RUN - " + pressCount + " would-press"
-                    : (workerEnabled ? "ClaudeGate ON - " + pressCount + " approvals" : "ClaudeGate PAUSED");
+                    ? "YesMan DRY-RUN - " + pressCount + " would-press"
+                    : (workerEnabled ? "YesMan ON - " + pressCount + " approvals" : "YesMan PAUSED");
                 overlay.SetState(text, workerEnabled ? "Pause" : "Resume");
             }
         }
@@ -528,4 +528,5 @@ namespace ClaudeGate
         }
     }
 }
+
 

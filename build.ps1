@@ -6,7 +6,7 @@ $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force $dist | Out-Null
 
 $sources = Get-ChildItem (Join-Path $root 'src') -Filter *.cs | ForEach-Object { $_.FullName }
-$out = Join-Path $dist 'ClaudeGate.exe'
+$out = Join-Path $dist 'YesMan.exe'
 
 & $csc /nologo /target:exe /optimize+ /out:$out `
   /win32manifest:"$root\app.manifest" /win32icon:"$root\assets\app.ico" `
@@ -18,4 +18,5 @@ $out = Join-Path $dist 'ClaudeGate.exe'
 
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Host "Built $out"
+
 

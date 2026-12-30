@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 
-namespace ClaudeGate
+namespace YesMan
 {
     internal sealed class AgentWait
     {
@@ -36,7 +36,7 @@ namespace ClaudeGate
     {
         public static string FindCli()
         {
-            string overridden = Environment.GetEnvironmentVariable("CLAUDE_GATE_CLI");
+            string overridden = Environment.GetEnvironmentVariable("YES_MAN_CLI");
             if (!string.IsNullOrEmpty(overridden) && File.Exists(overridden)) return overridden;
 
             string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
@@ -76,7 +76,7 @@ namespace ClaudeGate
             string cli = FindCli();
             if (cli == null)
             {
-                error = "orca CLI not found. Install Orca or set CLAUDE_GATE_CLI to orca.exe.";
+                error = "orca CLI not found. Install Orca or set YES_MAN_CLI to orca.exe.";
                 return null;
             }
             string stdout;
@@ -304,4 +304,5 @@ namespace ClaudeGate
         }
     }
 }
+
 

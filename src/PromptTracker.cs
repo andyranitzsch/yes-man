@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 
-namespace ClaudeGate
+namespace YesMan
 {
     internal sealed class PressRequest
     {
@@ -87,4 +87,5 @@ namespace ClaudeGate
         }
     }
 }
+
 

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using System.Windows.Automation;
 
-namespace ClaudeGate
+namespace YesMan
 {
     /// <summary>
     /// Finds an Orca chat approval card through Windows UI Automation and invokes its allow button.
@@ -167,4 +167,5 @@ namespace ClaudeGate
         }
     }
 }
+
 

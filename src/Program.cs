@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace ClaudeGate
+namespace YesMan
 {
     internal static class Program
     {
@@ -39,7 +39,7 @@ namespace ClaudeGate
             }
             if (args.Length > 0 && args[0].Equals("--version", StringComparison.OrdinalIgnoreCase))
             {
-                Console.WriteLine("ClaudeGate 0.3.0");
+                Console.WriteLine("YesMan 0.4.0");
                 return 0;
             }
 
@@ -56,11 +56,11 @@ namespace ClaudeGate
             };
 
             bool createdNew;
-            using (var mutex = new Mutex(true, "Local\\ClaudeGateTray", out createdNew))
+            using (var mutex = new Mutex(true, "Local\\YesManTray", out createdNew))
             {
                 if (!createdNew)
                 {
-                    MessageBox.Show("ClaudeGate is already running in the system tray.", "ClaudeGate",
+                    MessageBox.Show("YesMan is already running in the system tray.", "YesMan",
                         MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return 0;
                 }
@@ -85,4 +85,5 @@ namespace ClaudeGate
         }
     }
 }
+
 

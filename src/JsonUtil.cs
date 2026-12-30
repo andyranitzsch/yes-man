@@ -1,6 +1,6 @@
 ﻿using System.Web.Script.Serialization;
 
-namespace ClaudeGate
+namespace YesMan
 {
     internal static class JsonUtil
     {
@@ -22,4 +22,5 @@ namespace ClaudeGate
         }
     }
 }
+
 

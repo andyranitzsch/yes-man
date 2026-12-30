@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 
-namespace ClaudeGate
+namespace YesMan
 {
     internal static class EnterSender
     {
@@ -205,4 +205,5 @@ namespace ClaudeGate
         }
     }
 }
+
 

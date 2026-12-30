@@ -1,7 +1,7 @@
 ﻿using System;
 using System.IO;
 
-namespace ClaudeGate
+namespace YesMan
 {
     public class AppSettings
     {
@@ -43,4 +43,5 @@ namespace ClaudeGate
         }
     }
 }
+
 

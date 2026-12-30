@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-namespace ClaudeGate
+namespace YesMan
 {
     /// <summary>Small always-on-top status pill with a pause/resume button; drag it anywhere.</summary>
     internal sealed class OverlayForm : Form
@@ -22,7 +22,7 @@ namespace ClaudeGate
 
         public OverlayForm(Action onToggle)
         {
-            Text = "ClaudeGate";
+            Text = "YesMan";
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             TopMost = true;
@@ -51,7 +51,7 @@ namespace ClaudeGate
             label.Font = new Font("Segoe UI", 9f, FontStyle.Regular);
             label.TextAlign = ContentAlignment.MiddleLeft;
             label.Padding = new Padding(10, 0, 0, 0);
-            label.Text = "ClaudeGate";
+            label.Text = "YesMan";
             label.Cursor = Cursors.SizeAll;
             label.MouseDown += OnDragMouseDown;
             MouseDown += OnDragMouseDown;
@@ -75,4 +75,5 @@ namespace ClaudeGate
         }
     }
 }
+
 

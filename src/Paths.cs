@@ -2,7 +2,7 @@
 using System.IO;
 using System.Text;
 
-namespace ClaudeGate
+namespace YesMan
 {
     internal static class Paths
     {
@@ -10,11 +10,11 @@ namespace ClaudeGate
         {
             get
             {
-                string overridden = Environment.GetEnvironmentVariable("CLAUDE_GATE_HOME");
+                string overridden = Environment.GetEnvironmentVariable("YES_MAN_HOME");
                 if (!string.IsNullOrEmpty(overridden)) return overridden;
                 return Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "ClaudeGate");
+                    "YesMan");
             }
         }
 
@@ -38,8 +38,9 @@ namespace ClaudeGate
 
         public static bool DryRun
         {
-            get { return Environment.GetEnvironmentVariable("CLAUDE_GATE_DRY_RUN") == "1"; }
+            get { return Environment.GetEnvironmentVariable("YES_MAN_DRY_RUN") == "1"; }
         }
     }
 }
+
 
