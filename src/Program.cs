@@ -1,4 +1,5 @@
-using System;
+﻿using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -13,52 +14,46 @@ namespace ClaudeGate
         [STAThread]
         private static int Main(string[] args)
         {
-            if (args.Length > 0 && args[0].Equals("hook", StringComparison.OrdinalIgnoreCase))
+            if (args.Length > 0 && args[0].Equals("--scan", StringComparison.OrdinalIgnoreCase))
             {
-                return HookMode.Run();
+                string error;
+                List<AgentWait> waiting = OrcaCli.ListWaiting(out error);
+                if (waiting == null)
+                {
+                    Console.Error.WriteLine(error ?? "scan failed");
+                    return 1;
+                }
+                var rows = new List<object>();
+                foreach (AgentWait agent in waiting)
+                {
+                    var row = new Dictionary<string, object>();
+                    row["key"] = agent.Key;
+                    row["state"] = agent.State;
+                    row["agent"] = agent.Agent;
+                    row["title"] = agent.Title;
+                    row["workspace"] = agent.Workspace;
+                    rows.Add(row);
+                }
+                Console.WriteLine(JsonUtil.ToCompact(new Dictionary<string, object> { { "waiting", rows } }));
+                return 0;
             }
             if (args.Length > 0 && args[0].Equals("--version", StringComparison.OrdinalIgnoreCase))
             {
-                Console.WriteLine("ClaudeGate 0.2.0");
-                return 0;
-            }
-            if (args.Length > 0 && args[0].Equals("install", StringComparison.OrdinalIgnoreCase))
-            {
-                try
-                {
-                    HookInstaller.Install(System.Windows.Forms.Application.ExecutablePath);
-                    Console.WriteLine("Hook installed in " + Paths.ClaudeSettingsPath);
-                    return 0;
-                }
-                catch (Exception ex)
-                {
-                    Console.Error.WriteLine("Install failed: " + ex.Message);
-                    return 1;
-                }
-            }
-            if (args.Length > 0 && args[0].Equals("uninstall", StringComparison.OrdinalIgnoreCase))
-            {
-                try
-                {
-                    HookInstaller.Uninstall();
-                    Console.WriteLine("Hook removed from " + Paths.ClaudeSettingsPath);
-                    return 0;
-                }
-                catch (Exception ex)
-                {
-                    Console.Error.WriteLine("Uninstall failed: " + ex.Message);
-                    return 1;
-                }
-            }
-            if (args.Length > 0 && args[0].Equals("status", StringComparison.OrdinalIgnoreCase))
-            {
-                Console.WriteLine("Settings: " + Paths.ClaudeSettingsPath);
-                Console.WriteLine("Hook installed: " + (HookInstaller.IsInstalled() ? "yes" : "no"));
+                Console.WriteLine("ClaudeGate 0.3.0");
                 return 0;
             }
 
-            // Detach the tray process from any console so double-click launch does not leave one open.
             try { FreeConsole(); } catch { }
+
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e)
+            {
+                WriteCrash(e.Exception);
+            };
+            AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
+            {
+                WriteCrash(e.ExceptionObject as Exception ?? new Exception("unknown unhandled exception"));
+            };
 
             bool createdNew;
             using (var mutex = new Mutex(true, "Local\\ClaudeGateTray", out createdNew))
@@ -75,5 +70,19 @@ namespace ClaudeGate
             }
             return 0;
         }
+
+        private static void WriteCrash(Exception exception)
+        {
+            try
+            {
+                Paths.EnsureHome();
+                string text = DateTime.Now.ToString("o") + " " + (exception != null ? exception.ToString() : "unknown") + "\n";
+                System.IO.File.AppendAllText(System.IO.Path.Combine(Paths.HomeDir, "crash.log"), text);
+            }
+            catch
+            {
+            }
+        }
     }
 }
+

@@ -1,7 +1,7 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
-namespace OrcaEnter
+namespace ClaudeGate
 {
     internal sealed class PressRequest
     {
@@ -87,3 +87,4 @@ namespace OrcaEnter
         }
     }
 }
+

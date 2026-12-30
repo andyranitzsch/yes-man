@@ -1,10 +1,10 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
 
-namespace OrcaEnter
+namespace ClaudeGate
 {
     internal sealed class AgentWait
     {
@@ -36,7 +36,7 @@ namespace OrcaEnter
     {
         public static string FindCli()
         {
-            string overridden = Environment.GetEnvironmentVariable("ORCA_ENTER_CLI");
+            string overridden = Environment.GetEnvironmentVariable("CLAUDE_GATE_CLI");
             if (!string.IsNullOrEmpty(overridden) && File.Exists(overridden)) return overridden;
 
             string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
@@ -76,7 +76,7 @@ namespace OrcaEnter
             string cli = FindCli();
             if (cli == null)
             {
-                error = "orca CLI not found. Install Orca or set ORCA_ENTER_CLI to orca.exe.";
+                error = "orca CLI not found. Install Orca or set CLAUDE_GATE_CLI to orca.exe.";
                 return null;
             }
             string stdout;
@@ -304,3 +304,4 @@ namespace OrcaEnter
         }
     }
 }
+

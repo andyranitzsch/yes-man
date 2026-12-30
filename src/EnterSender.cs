@@ -1,10 +1,10 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 
-namespace OrcaEnter
+namespace ClaudeGate
 {
     internal static class EnterSender
     {
@@ -205,3 +205,4 @@ namespace OrcaEnter
         }
     }
 }
+

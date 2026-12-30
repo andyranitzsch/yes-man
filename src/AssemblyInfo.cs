@@ -1,8 +1,8 @@
-using System.Reflection;
+﻿using System.Reflection;
 using System.Runtime.InteropServices;
 
 [assembly: AssemblyTitle("ClaudeGate")]
-[assembly: AssemblyDescription("Policy-based auto-approval for Claude Code permission prompts")]
+[assembly: AssemblyDescription("Auto-accepts waiting Orca prompts: terminal Enter and chat approval click")]
 [assembly: AssemblyConfiguration("")]
 [assembly: AssemblyCompany("ClaudeGate")]
 [assembly: AssemblyProduct("ClaudeGate")]
@@ -10,7 +10,8 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyTrademark("")]
 [assembly: AssemblyCulture("")]
 [assembly: ComVisible(false)]
-[assembly: Guid("8f3c2a7e-6a0b-4f61-9c2d-2b7e9a6e4b10")]
-[assembly: AssemblyVersion("0.2.0.0")]
-[assembly: AssemblyFileVersion("0.2.0.0")]
-[assembly: AssemblyInformationalVersion("0.2.0")]
+[assembly: Guid("3c8f0f5a-4be2-4b8e-9d3a-6f2a1c7d9e21")]
+[assembly: AssemblyVersion("0.3.0.0")]
+[assembly: AssemblyFileVersion("0.3.0.0")]
+[assembly: AssemblyInformationalVersion("0.3.0")]
+

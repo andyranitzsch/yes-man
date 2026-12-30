@@ -1,9 +1,9 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using System.Windows.Automation;
 
-namespace OrcaEnter
+namespace ClaudeGate
 {
     /// <summary>
     /// Finds an Orca chat approval card through Windows UI Automation and invokes its allow button.
@@ -167,3 +167,4 @@ namespace OrcaEnter
         }
     }
 }
+

@@ -1,7 +1,7 @@
-using System;
+﻿using System;
 using System.IO;
 
-namespace OrcaEnter
+namespace ClaudeGate
 {
     public class AppSettings
     {
@@ -43,3 +43,4 @@ namespace OrcaEnter
         }
     }
 }
+

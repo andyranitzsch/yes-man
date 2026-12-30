@@ -1,10 +1,11 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
-using System.Text.RegularExpressions;
+using System.Text;
+using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -13,243 +14,144 @@ namespace ClaudeGate
     internal sealed class MainForm : Form
     {
         private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const int PollMs = 700;
+        private const int RetryMs = 2500;
+        private const int MaxPresses = 5;
 
-        private Policy policy;
+        private readonly AppSettings settings;
+        private readonly bool dryRun;
+        private readonly PromptTracker tracker = new PromptTracker();
+        private readonly object trackerLock = new object();
+        private readonly object logLock = new object();
+        private readonly Dictionary<string, string> terminalHandles = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        private volatile bool workerEnabled;
+        private volatile bool running = true;
+        private Thread worker;
+        private int pressCount;
+        private int pendingCount;
+        private string lastCliError;
+        private DateTime lastCliErrorAt = DateTime.MinValue;
+
         private bool loading;
         private bool exiting;
-
         private CheckBox chkEnabled;
-        private CheckBox chkDryRun;
-        private CheckBox chkPauded;
         private CheckBox chkAutoStart;
-        private Label lblHook;
-        private Label lblHint;
-        private Button btnInstallHook;
-        private Button btnRemoveHook;
-        private Button btnOpenPolicy;
+        private Label lblStatus;
+        private Label lblWarning;
         private Button btnOpenLog;
-
-        private TabControl tabs;
-        private DataGridView gridRules;
-        private DataGridView gridActivity;
-        private Button btnAddRule;
-        private Button btnDeleteRule;
-        private Button btnSaveRules;
-        private Button btnRefreshActivity;
+        private DataGridView gridLog;
         private ToolStripStatusLabel statusLabel;
-
         private NotifyIcon trayIcon;
         private ContextMenuStrip trayMenu;
-        private ToolStripMenuItem trayPauseItem;
-        private Timer heartbeatTimer;
+        private ToolStripMenuItem trayEnabledItem;
+        private OverlayForm overlay;
         private Icon appIcon;
 
         public MainForm()
         {
-            Text = "ClaudeGate 0.2.0 - Claude Code auto-approval";
-            Width = 1040;
-            Height = 700;
+            dryRun = Paths.DryRun;
+            settings = SettingsStore.Load();
+            workerEnabled = settings.enabled;
+
+            Text = "ClaudeGate 0.3.0 - auto-accept waiting Orca prompts" + (dryRun ? " [DRY-RUN]" : "");
+            Width = 1080;
+            Height = 680;
             StartPosition = FormStartPosition.CenterScreen;
-            MinimumSize = new Size(820, 520);
+            MinimumSize = new Size(820, 480);
             appIcon = LoadAppIcon();
             if (appIcon != null) Icon = appIcon;
 
             BuildUi();
             BuildTray();
+            overlay = new OverlayForm(delegate { chkEnabled.Checked = !chkEnabled.Checked; });
+            overlay.Show();
 
-            heartbeatTimer = new Timer();
-            heartbeatTimer.Interval = 3000;
-            heartbeatTimer.Tick += OnHeartbeatTick;
+            loading = true;
+            try
+            {
+                chkEnabled.Checked = settings.enabled;
+                try { chkAutoStart.Checked = IsAutoStartEnabled(); } catch { chkAutoStart.Checked = false; }
+            }
+            finally
+            {
+                loading = false;
+            }
 
-            LoadPolicyIntoUi();
-            heartbeatTimer.Start();
-            WriteHeartbeat();
-            UpdateHookLabel();
-            UpdateStatus();
+            worker = new Thread(WorkerLoop);
+            worker.IsBackground = true;
+            worker.Name = "ClaudeGateWatcher";
+            worker.Start();
+            UpdateTrayText();
+            UpdateStatusUi();
         }
 
         private void BuildUi()
         {
             var top = new Panel();
             top.Dock = DockStyle.Top;
-            top.Height = 136;
-            top.Padding = new Padding(12);
+            top.Height = 128;
 
             chkEnabled = new CheckBox();
-            chkEnabled.Text = "Enable auto-approve";
+            chkEnabled.Text = "Auto-accept prompts when an Orca agent is blocked or waiting";
             chkEnabled.AutoSize = true;
             chkEnabled.Location = new Point(12, 12);
-            chkEnabled.CheckedChanged += OnToggleChanged;
+            chkEnabled.CheckedChanged += OnEnabledChanged;
             top.Controls.Add(chkEnabled);
-
-            chkDryRun = new CheckBox();
-            chkDryRun.Text = "Dry-run (log only, never allow)";
-            chkDryRun.AutoSize = true;
-            chkDryRun.Location = new Point(230, 12);
-            chkDryRun.CheckedChanged += OnToggleChanged;
-            top.Controls.Add(chkDryRun);
-
-            chkPauded = new CheckBox();
-            chkPauded.Text = "Paused";
-            chkPauded.AutoSize = true;
-            chkPauded.Location = new Point(480, 12);
-            chkPauded.CheckedChanged += OnToggleChanged;
-            top.Controls.Add(chkPauded);
-
-            lblHook = new Label();
-            lblHook.AutoSize = false;
-            lblHook.Location = new Point(12, 44);
-            lblHook.Size = new Size(610, 22);
-            lblHook.Text = "Claude hook: checking...";
-            top.Controls.Add(lblHook);
-
-            btnInstallHook = new Button();
-            btnInstallHook.Text = "Install hook";
-            btnInstallHook.Location = new Point(630, 40);
-            btnInstallHook.Size = new Size(110, 28);
-            btnInstallHook.Click += OnInstallHook;
-            top.Controls.Add(btnInstallHook);
-
-            btnRemoveHook = new Button();
-            btnRemoveHook.Text = "Remove hook";
-            btnRemoveHook.Location = new Point(748, 40);
-            btnRemoveHook.Size = new Size(110, 28);
-            btnRemoveHook.Click += OnRemoveHook;
-            top.Controls.Add(btnRemoveHook);
 
             chkAutoStart = new CheckBox();
             chkAutoStart.Text = "Start with Windows";
             chkAutoStart.AutoSize = true;
-            chkAutoStart.Location = new Point(630, 78);
+            chkAutoStart.Location = new Point(12, 42);
             chkAutoStart.CheckedChanged += OnAutoStartChanged;
             top.Controls.Add(chkAutoStart);
 
-            btnOpenPolicy = new Button();
-            btnOpenPolicy.Text = "Open policy.json";
-            btnOpenPolicy.Location = new Point(12, 76);
-            btnOpenPolicy.Size = new Size(130, 26);
-            btnOpenPolicy.Click += OnOpenPolicy;
-            top.Controls.Add(btnOpenPolicy);
-
             btnOpenLog = new Button();
-            btnOpenLog.Text = "Open audit log";
-            btnOpenLog.Location = new Point(150, 76);
+            btnOpenLog.Text = "Open activity log";
+            btnOpenLog.Location = new Point(180, 38);
             btnOpenLog.Size = new Size(130, 26);
-            btnOpenLog.Click += OnOpenLog;
+            btnOpenLog.Click += delegate { OpenLog(); };
             top.Controls.Add(btnOpenLog);
 
-            lblHint = new Label();
-            lblHint.AutoSize = false;
-            lblHint.Location = new Point(12, 110);
-            lblHint.Size = new Size(1000, 20);
-            lblHint.ForeColor = SystemColors.GrayText;
-            lblHint.Text = "Fail-safe: allow only when this tray app is running, hook is installed, master switch is on, not paused, and dry-run is off. Anything unknown goes to Claude's normal prompt.";
-            top.Controls.Add(lblHint);
+            lblStatus = new Label();
+            lblStatus.AutoSize = false;
+            lblStatus.Location = new Point(330, 42);
+            lblStatus.Size = new Size(720, 22);
+            lblStatus.Text = "Starting watcher...";
+            top.Controls.Add(lblStatus);
 
-            tabs = new TabControl();
-            tabs.Dock = DockStyle.Fill;
+            lblWarning = new Label();
+            lblWarning.AutoSize = false;
+            lblWarning.Location = new Point(12, 74);
+            lblWarning.Size = new Size(1040, 46);
+            lblWarning.ForeColor = SystemColors.GrayText;
+            lblWarning.Text = dryRun
+                ? "DRY-RUN: detects waiting agents and logs would-press, but clicks nothing and sends no keys."
+                : "Warning: auto-accepts any prompt Orca reports as blocked or waiting. Terminal agents get Enter in their terminal; " +
+                  "chat agents get their tab focused and Allow/Approve clicked. This includes destructive actions and questions. " +
+                  "Pause from here, the overlay, or the tray.";
+            top.Controls.Add(lblWarning);
 
-            var rulesPage = new TabPage("Rules");
-            var rulesButtons = new Panel();
-            rulesButtons.Dock = DockStyle.Top;
-            rulesButtons.Height = 42;
-
-            btnAddRule = new Button();
-            btnAddRule.Text = "Add rule";
-            btnAddRule.Location = new Point(8, 8);
-            btnAddRule.Size = new Size(90, 26);
-            btnAddRule.Click += OnAddRule;
-            rulesButtons.Controls.Add(btnAddRule);
-
-            btnDeleteRule = new Button();
-            btnDeleteRule.Text = "Delete selected";
-            btnDeleteRule.Location = new Point(106, 8);
-            btnDeleteRule.Size = new Size(110, 26);
-            btnDeleteRule.Click += OnDeleteRule;
-            rulesButtons.Controls.Add(btnDeleteRule);
-
-            btnSaveRules = new Button();
-            btnSaveRules.Text = "Save rules";
-            btnSaveRules.Location = new Point(224, 8);
-            btnSaveRules.Size = new Size(90, 26);
-            btnSaveRules.Click += OnSaveRules;
-            rulesButtons.Controls.Add(btnSaveRules);
-
-            var rulesHint = new Label();
-            rulesHint.AutoSize = true;
-            rulesHint.Location = new Point(330, 13);
-            rulesHint.ForeColor = SystemColors.GrayText;
-            rulesHint.Text = "Tool(s): pipe-separated. Bash subject = command (simple commands only); file tools = workspace-relative path; others = input JSON.";
-            rulesButtons.Controls.Add(rulesHint);
-
-            gridRules = new DataGridView();
-            gridRules.Dock = DockStyle.Fill;
-            gridRules.AllowUserToAddRows = true;
-            gridRules.AllowUserToDeleteRows = true;
-            gridRules.RowHeadersVisible = false;
-            gridRules.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None;
-            gridRules.RowTemplate.Height = 24;
-            gridRules.Columns.Add(new DataGridViewCheckBoxColumn());
-            gridRules.Columns[0].HeaderText = "On";
-            gridRules.Columns[0].Width = 44;
-            gridRules.Columns.Add(new DataGridViewTextBoxColumn());
-            gridRules.Columns[1].HeaderText = "Tool(s)";
-            gridRules.Columns[1].Width = 170;
-            gridRules.Columns.Add(new DataGridViewTextBoxColumn());
-            gridRules.Columns[2].HeaderText = "Match regex";
-            gridRules.Columns[2].Width = 420;
-            gridRules.Columns.Add(new DataGridViewTextBoxColumn());
-            gridRules.Columns[3].HeaderText = "Note";
-            gridRules.Columns[3].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
-
-            rulesPage.Controls.Add(gridRules);
-            rulesPage.Controls.Add(rulesButtons);
-
-            var activityPage = new TabPage("Activity");
-            var activityButtons = new Panel();
-            activityButtons.Dock = DockStyle.Top;
-            activityButtons.Height = 42;
-
-            btnRefreshActivity = new Button();
-            btnRefreshActivity.Text = "Refresh";
-            btnRefreshActivity.Location = new Point(8, 8);
-            btnRefreshActivity.Size = new Size(90, 26);
-            btnRefreshActivity.Click += delegate { RefreshActivity(); };
-            activityButtons.Controls.Add(btnRefreshActivity);
-
-            var activityHint = new Label();
-            activityHint.AutoSize = true;
-            activityHint.Location = new Point(110, 13);
-            activityHint.ForeColor = SystemColors.GrayText;
-            activityHint.Text = "Newest first. Decisions: allow, would-allow (dry-run), ask (not matched/denied), paused, lease-expired, error.";
-            activityButtons.Controls.Add(activityHint);
-
-            gridActivity = new DataGridView();
-            gridActivity.Dock = DockStyle.Fill;
-            gridActivity.ReadOnly = true;
-            gridActivity.AllowUserToAddRows = false;
-            gridActivity.AllowUserToDeleteRows = false;
-            gridActivity.RowHeadersVisible = false;
-            gridActivity.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-            gridActivity.RowTemplate.Height = 22;
-            gridActivity.Columns.Add("time", "Time");
-            gridActivity.Columns[0].Width = 140;
-            gridActivity.Columns.Add("decision", "Decision");
-            gridActivity.Columns[1].Width = 90;
-            gridActivity.Columns.Add("tool", "Tool");
-            gridActivity.Columns[2].Width = 130;
-            gridActivity.Columns.Add("rule", "Rule");
-            gridActivity.Columns[3].Width = 120;
-            gridActivity.Columns.Add("reason", "Reason");
-            gridActivity.Columns[4].Width = 120;
-            gridActivity.Columns.Add("subject", "Subject");
-            gridActivity.Columns[5].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
-
-            activityPage.Controls.Add(gridActivity);
-            activityPage.Controls.Add(activityButtons);
-
-            tabs.TabPages.Add(rulesPage);
-            tabs.TabPages.Add(activityPage);
+            gridLog = new DataGridView();
+            gridLog.Dock = DockStyle.Fill;
+            gridLog.ReadOnly = true;
+            gridLog.AllowUserToAddRows = false;
+            gridLog.AllowUserToDeleteRows = false;
+            gridLog.RowHeadersVisible = false;
+            gridLog.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            gridLog.RowTemplate.Height = 22;
+            gridLog.Columns.Add("time", "Time");
+            gridLog.Columns[0].Width = 150;
+            gridLog.Columns.Add("action", "Action");
+            gridLog.Columns[1].Width = 110;
+            gridLog.Columns.Add("agent", "Agent / prompt");
+            gridLog.Columns[2].Width = 260;
+            gridLog.Columns.Add("workspace", "Workspace");
+            gridLog.Columns[3].Width = 160;
+            gridLog.Columns.Add("state", "State");
+            gridLog.Columns[4].Width = 70;
+            gridLog.Columns.Add("detail", "Detail");
+            gridLog.Columns[5].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
 
             var status = new StatusStrip();
             statusLabel = new ToolStripStatusLabel();
@@ -257,7 +159,7 @@ namespace ClaudeGate
             statusLabel.TextAlign = ContentAlignment.MiddleLeft;
             status.Items.Add(statusLabel);
 
-            Controls.Add(tabs);
+            Controls.Add(gridLog);
             Controls.Add(top);
             Controls.Add(status);
 
@@ -271,13 +173,12 @@ namespace ClaudeGate
             var openItem = new ToolStripMenuItem("Open ClaudeGate");
             openItem.Click += delegate { ShowFromTray(); };
             trayMenu.Items.Add(openItem);
-            trayPauseItem = new ToolStripMenuItem("Pause auto-approve");
-            trayPauseItem.Click += delegate
+            trayEnabledItem = new ToolStripMenuItem();
+            trayEnabledItem.Click += delegate
             {
-                if (policy == null) return;
-                chkPauded.Checked = !chkPauded.Checked;
+                chkEnabled.Checked = !chkEnabled.Checked;
             };
-            trayMenu.Items.Add(trayPauseItem);
+            trayMenu.Items.Add(trayEnabledItem);
             trayMenu.Items.Add(new ToolStripSeparator());
             var exitItem = new ToolStripMenuItem("Exit");
             exitItem.Click += delegate
@@ -288,11 +189,18 @@ namespace ClaudeGate
             trayMenu.Items.Add(exitItem);
 
             trayIcon = new NotifyIcon();
-            trayIcon.Icon = appIcon != null ? appIcon : SystemIcons.Shield;
+            trayIcon.Icon = appIcon != null ? appIcon : SystemIcons.Application;
             trayIcon.Text = "ClaudeGate";
             trayIcon.ContextMenuStrip = trayMenu;
             trayIcon.Visible = true;
             trayIcon.DoubleClick += delegate { ShowFromTray(); };
+            UpdateTrayText();
+        }
+
+        private static Icon LoadAppIcon()
+        {
+            try { return Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+            catch { return null; }
         }
 
         private void ShowFromTray()
@@ -316,69 +224,22 @@ namespace ClaudeGate
 
         private void OnFormClosed(object sender, FormClosedEventArgs e)
         {
-            try { heartbeatTimer.Stop(); } catch { }
-            try { if (File.Exists(Paths.HeartbeatPath)) File.Delete(Paths.HeartbeatPath); } catch { }
+            running = false;
+            try { if (worker != null) worker.Join(1500); } catch { }
+            try { if (overlay != null) overlay.Close(); } catch { }
             try { trayIcon.Visible = false; trayIcon.Dispose(); } catch { }
             try { if (appIcon != null) appIcon.Dispose(); } catch { }
         }
 
-        private static Icon LoadAppIcon()
+        private void OnEnabledChanged(object sender, EventArgs e)
         {
-            try { return Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
-            catch { return null; }
-        }
-
-        private void LoadPolicyIntoUi()
-        {
-            try
-            {
-                policy = PolicyStore.LoadOrCreate();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this,
-                    "Could not load policy.json:\n\n" + ex.Message + "\n\nStarting with safe defaults. Saving changes will replace the invalid file.",
-                    "ClaudeGate", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                policy = Policy.CreateDefault();
-            }
-
-            loading = true;
-            try
-            {
-                chkEnabled.Checked = policy.enabled;
-                chkDryRun.Checked = policy.dryRun;
-                chkPauded.Checked = policy.paused;
-                try { chkAutoStart.Checked = IsAutoStartEnabled(); }
-                catch { chkAutoStart.Checked = false; }
-
-                gridRules.Rows.Clear();
-                foreach (var rule in policy.rules)
-                {
-                    gridRules.Rows.Add(rule.enabled, rule.tool, rule.pattern, rule.note);
-                }
-            }
-            finally
-            {
-                loading = false;
-            }
-            RefreshActivity();
-        }
-
-        private void OnToggleChanged(object sender, EventArgs e)
-        {
-            if (loading || policy == null) return;
-            policy.enabled = chkEnabled.Checked;
-            policy.dryRun = chkDryRun.Checked;
-            policy.paused = chkPauded.Checked;
-            try
-            {
-                PolicyStore.Save(policy);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, "Could not save policy: " + ex.Message, "ClaudeGate", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            UpdateStatus();
+            if (loading) return;
+            settings.enabled = chkEnabled.Checked;
+            workerEnabled = chkEnabled.Checked;
+            SettingsStore.Save(settings);
+            LogEvent(workerEnabled ? "enabled" : "paused", null, workerEnabled ? "watcher active" : "watcher paused");
+            UpdateTrayText();
+            UpdateStatusUi();
         }
 
         private void OnAutoStartChanged(object sender, EventArgs e)
@@ -402,7 +263,8 @@ namespace ClaudeGate
             using (var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, false))
             {
                 if (key == null) return false;
-                return key.GetValue("ClaudeGate") is string && !string.IsNullOrEmpty((string)key.GetValue("ClaudeGate"));
+                string value = key.GetValue("ClaudeGate") as string;
+                return !string.IsNullOrEmpty(value);
             }
         }
 
@@ -416,249 +278,254 @@ namespace ClaudeGate
             }
         }
 
-        private void OnAddRule(object sender, EventArgs e)
-        {
-            gridRules.Rows.Add(true, "Bash", "", "new rule");
-            tabs.SelectedIndex = 0;
-            int index = gridRules.Rows.Count - 2; // last real row; the final row is the add-new placeholder
-            if (index >= 0) gridRules.CurrentCell = gridRules.Rows[index].Cells[1];
-        }
-
-        private void OnDeleteRule(object sender, EventArgs e)
-        {
-            if (gridRules.SelectedRows.Count == 0) return;
-            foreach (DataGridViewRow row in gridRules.SelectedRows)
-            {
-                if (!row.IsNewRow) gridRules.Rows.Remove(row);
-            }
-        }
-
-        private void OnSaveRules(object sender, EventArgs e)
-        {
-            string error;
-            List<Rule> rules = ReadRulesFromGrid(out error);
-            if (rules == null)
-            {
-                MessageBox.Show(this, error, "ClaudeGate", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-            policy.rules = rules;
-            policy.enabled = chkEnabled.Checked;
-            policy.dryRun = chkDryRun.Checked;
-            policy.paused = chkPauded.Checked;
-            try
-            {
-                PolicyStore.Save(policy);
-                statusLabel.Text = "Rules saved at " + DateTime.Now.ToString("HH:mm:ss") + ". " + StatusText();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, "Could not save policy: " + ex.Message, "ClaudeGate", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-
-        private List<Rule> ReadRulesFromGrid(out string error)
-        {
-            error = null;
-            var rules = new List<Rule>();
-            gridRules.EndEdit();
-            int n = 0;
-            foreach (DataGridViewRow row in gridRules.Rows)
-            {
-                if (row.IsNewRow) continue;
-                bool enabled = Convert.ToBoolean(row.Cells[0].Value ?? false);
-                string tool = Convert.ToString(row.Cells[1].Value ?? "").Trim();
-                string pattern = Convert.ToString(row.Cells[2].Value ?? "").Trim();
-                string note = Convert.ToString(row.Cells[3].Value ?? "").Trim();
-                if (tool.Length == 0 && pattern.Length == 0) continue;
-                if (tool.Length == 0 || pattern.Length == 0)
-                {
-                    error = "Each rule needs both a tool and a regex (row " + (row.Index + 1) + ").";
-                    return null;
-                }
-                try
-                {
-                    new Regex(pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
-                }
-                catch (ArgumentException ex)
-                {
-                    error = "Invalid regex in row " + (row.Index + 1) + ": " + ex.Message;
-                    return null;
-                }
-                n++;
-                rules.Add(new Rule(enabled, "rule-" + n, tool, pattern, note));
-            }
-            return rules;
-        }
-
-        private void OnInstallHook(object sender, EventArgs e)
-        {
-            if (HookInstaller.IsInstalled())
-            {
-                MessageBox.Show(this, "The ClaudeGate hook is already installed.", "ClaudeGate", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            string settings = Paths.ClaudeSettingsPath;
-            string message = "Install ClaudeGate into Claude Code's PermissionRequest hooks?\n\n" +
-                "Settings file:\n" + settings + "\n\n" +
-                "The hook runs ClaudeGate.exe hook for permission prompts. It allows a request only when:\n" +
-                "- this tray app is running (fresh heartbeat),\n" +
-                "- auto-approve is enabled and not paused,\n" +
-                "- dry-run is off, and\n" +
-                "- an enabled rule matches. Everything else falls back to Claude's normal prompt.\n\n" +
-                "A backup is written as settings.json.claudegate.bak.";
-            if (MessageBox.Show(this, message, "Install hook", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            try
-            {
-                HookInstaller.Install(Application.ExecutablePath);
-                UpdateHookLabel();
-                UpdateStatus();
-                MessageBox.Show(this, "Hook installed. Dry-run is on by default; review Activity, then enable auto-approve.", "ClaudeGate", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, "Could not install hook: " + ex.Message, "ClaudeGate", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-
-        private void OnRemoveHook(object sender, EventArgs e)
-        {
-            if (!HookInstaller.IsInstalled())
-            {
-                MessageBox.Show(this, "The ClaudeGate hook is not installed.", "ClaudeGate", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            if (MessageBox.Show(this, "Remove ClaudeGate from Claude Code's PermissionRequest hooks?", "Remove hook", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            try
-            {
-                HookInstaller.Uninstall();
-                UpdateHookLabel();
-                UpdateStatus();
-                MessageBox.Show(this, "Hook removed.", "ClaudeGate", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, "Could not remove hook: " + ex.Message, "ClaudeGate", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-
-        private void OnOpenPolicy(object sender, EventArgs e)
-        {
-            try
-            {
-                if (!File.Exists(Paths.PolicyPath)) PolicyStore.Save(policy);
-                Process.Start(Paths.PolicyPath);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, "Could not open policy file: " + ex.Message, "ClaudeGate", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-
-        private void OnOpenLog(object sender, EventArgs e)
+        private void OpenLog()
         {
             try
             {
                 Paths.EnsureHome();
-                if (!File.Exists(Paths.AuditPath)) File.WriteAllText(Paths.AuditPath, "");
-                Process.Start(Paths.AuditPath);
+                if (!File.Exists(Paths.LogPath)) File.WriteAllText(Paths.LogPath, "");
+                Process.Start(Paths.LogPath);
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "Could not open audit log: " + ex.Message, "ClaudeGate", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, "Could not open log: " + ex.Message, "ClaudeGate", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
-        private void RefreshActivity()
+        private void WorkerLoop()
         {
-            List<string> lines;
-            try
+            var cleared = new List<AgentWait>();
+            var presses = new List<PressRequest>();
+            while (running)
             {
-                lines = AuditLog.ReadTailLines(Paths.AuditPath, 300);
-            }
-            catch
-            {
-                return;
-            }
-            gridActivity.Rows.Clear();
-            foreach (string line in lines)
-            {
-                try
+                if (!workerEnabled)
                 {
-                    var d = JsonUtil.Parse(line) as Dictionary<string, object>;
-                    if (d == null) continue;
-                    string ts = GetString(d, "ts");
-                    string display = ts;
-                    DateTime parsed;
-                    if (DateTime.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out parsed))
+                    cleared.Clear();
+                    lock (trackerLock)
                     {
-                        display = parsed.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
+                        tracker.Reset(cleared);
                     }
-                    gridActivity.Rows.Add(
-                        display,
-                        GetString(d, "decision"),
-                        GetString(d, "tool"),
-                        GetString(d, "rule"),
-                        GetString(d, "reason"),
-                        GetString(d, "subject"));
+                    foreach (AgentWait agent in cleared) LogEvent("paused-clear", agent, "watcher paused");
+                    pendingCount = 0;
+                    UpdateStatusUi();
+                    Thread.Sleep(300);
+                    continue;
                 }
-                catch
+
+                try
                 {
+                    string error;
+                    List<AgentWait> waiting = OrcaCli.ListWaiting(out error);
+                    if (waiting == null)
+                    {
+                        pendingCount = 0;
+                        ReportCliError(error ?? "orca agent list failed");
+                        UpdateStatusUi();
+                        Thread.Sleep(1000);
+                        continue;
+                    }
+                    ClearCliError();
+
+                    cleared.Clear();
+                    presses.Clear();
+                    lock (trackerLock)
+                    {
+                        tracker.Tick(waiting, RetryMs, dryRun ? 1 : MaxPresses, presses, cleared);
+                    }
+                    pendingCount = waiting.Count;
+
+                    foreach (AgentWait agent in cleared)
+                    {
+                        LogEvent("cleared", agent, "agent no longer blocked or waiting");
+                    }
+
+                    foreach (PressRequest request in presses)
+                    {
+                        if (dryRun)
+                        {
+                            string route = IsTerminalAgent(request.Agent) ? "terminal handle path" : "Orca approval card UIA path";
+                            LogEvent("would-press", request.Agent, "dry-run; no action taken (" + route + ")");
+                            continue;
+                        }
+                        string sendError = null;
+                        bool sent = false;
+                        string detail = null;
+                        if (IsTerminalAgent(request.Agent))
+                        {
+                            string cli = OrcaCli.FindCli();
+                            string handle;
+                            if (cli != null && !string.IsNullOrEmpty(request.Agent.PaneKey))
+                            {
+                                if (!terminalHandles.TryGetValue(request.Agent.PaneKey, out handle))
+                                {
+                                    string resolveError;
+                                    handle = OrcaCli.ResolveTerminalHandle(cli, request.Agent.PaneKey, out resolveError);
+                                    if (!string.IsNullOrEmpty(handle)) terminalHandles[request.Agent.PaneKey] = handle;
+                                }
+                                if (!string.IsNullOrEmpty(handle))
+                                {
+                                    sent = OrcaCli.SendEnterToTerminal(cli, handle, out sendError);
+                                    if (sent) detail = "Enter sent to terminal " + handle + " (attempt " + request.Attempt + ")";
+                                }
+                            }
+                        }
+                        if (!sent && sendError == null && !IsTerminalAgent(request.Agent))
+                        {
+                            string cli = OrcaCli.FindCli();
+                            if (cli != null && !string.IsNullOrEmpty(request.Agent.WorktreeId))
+                            {
+                                string activateError;
+                                OrcaCli.ActivateWorktree(cli, request.Agent.WorktreeId, out activateError);
+                                Thread.Sleep(200);
+                            }
+                            IntPtr hwnd = EnterSender.FindOrcaWindow();
+                            if (!string.IsNullOrEmpty(request.Agent.Title))
+                            {
+                                string focusDetail;
+                                if (UiaApprover.FocusChatTab(hwnd, request.Agent.Title, out focusDetail))
+                                {
+                                    Thread.Sleep(400);
+                                }
+                            }
+                            sent = UiaApprover.TryApprove(hwnd, out sendError);
+                            if (sent) detail = (detail ?? sendError ?? "approval clicked") + " (attempt " + request.Attempt + ")";
+                        }
+                        if (sent)
+                        {
+                            Interlocked.Increment(ref pressCount);
+                            LogEvent(request.Retry ? "press-retry" : "press", request.Agent, detail ?? ("Enter sent (attempt " + request.Attempt + ")"));
+                        }
+                        else
+                        {
+                            LogEvent("press-failed", request.Agent, (sendError ?? "no route") + " (attempt " + request.Attempt + ")");
+                        }
+                    }
+
+                    UpdateStatusUi();
+                    Thread.Sleep(PollMs);
+                }
+                catch (Exception ex)
+                {
+                    LogEvent("worker-error", null, ex.GetType().Name + ": " + ex.Message);
+                    Thread.Sleep(1000);
                 }
             }
         }
 
-        private static string GetString(Dictionary<string, object> dict, string key)
+        private static bool IsTerminalAgent(AgentWait agent)
         {
-            if (dict == null || !dict.ContainsKey(key)) return "";
-            object value = dict[key];
-            return value == null ? "" : Convert.ToString(value, CultureInfo.InvariantCulture);
+            return agent != null && !string.IsNullOrEmpty(agent.Kind) &&
+                agent.Kind.Equals("terminal", StringComparison.OrdinalIgnoreCase);
         }
 
-        private void OnHeartbeatTick(object sender, EventArgs e)
+        private void ReportCliError(string error)
         {
-            WriteHeartbeat();
-            if (Visible && tabs.SelectedIndex == 1) RefreshActivity();
+            DateTime now = DateTime.UtcNow;
+            if (error == lastCliError && (now - lastCliErrorAt).TotalSeconds < 30) return;
+            lastCliError = error;
+            lastCliErrorAt = now;
+            LogEvent("cli-error", null, error);
         }
 
-        private static void WriteHeartbeat()
+        private void ClearCliError()
         {
+            if (lastCliError != null)
+            {
+                lastCliError = null;
+                LogEvent("cli-ok", null, "orca agent list is responding");
+            }
+        }
+
+        private void LogEvent(string action, AgentWait agent, string detail)
+        {
+            DateTime now = DateTime.Now;
+            string timeText = now.ToString("yyyy-MM-dd HH:mm:ss.fff");
+            string name = agent != null ? agent.DisplayName : "";
+            string workspace = agent != null ? (agent.Workspace ?? "") : "";
+            string state = agent != null ? (agent.State ?? "") : "";
+            string safeDetail = (detail ?? "").Replace("\r", " ").Replace("\n", " ");
+            string line = timeText + "\t" + action + "\t" + OneLine(name) + "\t" + OneLine(workspace) + "\t" + state + "\t" + safeDetail;
             try
             {
-                Paths.EnsureHome();
-                File.WriteAllText(Paths.HeartbeatPath, DateTime.UtcNow.ToString("o"));
+                lock (logLock)
+                {
+                    Paths.EnsureHome();
+                    File.AppendAllText(Paths.LogPath, line + "\n", new UTF8Encoding(false));
+                }
+            }
+            catch
+            {
+            }
+
+            if (!IsHandleCreated || IsDisposed) return;
+            try
+            {
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    if (IsDisposed) return;
+                    gridLog.Rows.Insert(0, timeText, action, name, workspace, state, safeDetail);
+                    while (gridLog.Rows.Count > 300)
+                    {
+                        gridLog.Rows.RemoveAt(gridLog.Rows.Count - 1);
+                    }
+                });
             }
             catch
             {
             }
         }
 
-        private void UpdateHookLabel()
+        private static string OneLine(string value)
         {
-            bool installed = HookInstaller.IsInstalled();
-            lblHook.Text = installed
-                ? "Claude hook: INSTALLED (" + Paths.ClaudeSettingsPath + ")"
-                : "Claude hook: NOT installed";
+            if (value == null) return "";
+            return value.Replace("\t", " ").Replace("\r", " ").Replace("\n", " ");
         }
 
-        private void UpdateStatus()
+        private void UpdateTrayText()
         {
-            statusLabel.Text = StatusText();
-            if (trayPauseItem != null && policy != null)
+            if (trayEnabledItem != null)
             {
-                trayPauseItem.Text = policy.paused ? "Resume auto-approve" : "Pause auto-approve";
+                trayEnabledItem.Text = workerEnabled ? "Pause auto-accept" : "Resume auto-accept";
+            }
+            if (trayIcon != null)
+            {
+                string tip = "ClaudeGate: " + (dryRun ? "dry-run" : (workerEnabled ? "ON" : "PAUSED"));
+                if (tip.Length > 63) tip = tip.Substring(0, 63);
+                trayIcon.Text = tip;
+            }
+            if (overlay != null && !overlay.IsDisposed)
+            {
+                string text = dryRun
+                    ? "ClaudeGate DRY-RUN - " + pressCount + " would-press"
+                    : (workerEnabled ? "ClaudeGate ON - " + pressCount + " approvals" : "ClaudeGate PAUSED");
+                overlay.SetState(text, workerEnabled ? "Pause" : "Resume");
             }
         }
 
-        private string StatusText()
+        private void UpdateStatusUi()
         {
-            if (policy == null) return "";
-            string state;
-            if (!policy.enabled) state = "OFF";
-            else if (policy.paused) state = "PAUSED";
-            else if (policy.dryRun) state = "DRY-RUN (logs only)";
-            else state = "ACTIVE - auto-approving matched requests";
-            return "Auto-approve: " + state + " | Tray heartbeat: alive | Hook: " + (HookInstaller.IsInstalled() ? "installed" : "not installed");
+            if (!IsHandleCreated || IsDisposed) return;
+            try
+            {
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    if (IsDisposed) return;
+                    string cli = OrcaCli.FindCli();
+                    string state = dryRun ? "DRY-RUN" : (workerEnabled ? "ON" : "PAUSED");
+                    string status = "State: " + state +
+                        " | Pending prompts: " + pendingCount +
+                        " | Approvals sent: " + pressCount +
+                        " | CLI: " + (cli ?? "not found");
+                    statusLabel.Text = status;
+                    lblStatus.Text = status;
+                    if (!workerEnabled) lblStatus.Text = "State: PAUSED | watcher idle";
+                    UpdateTrayText();
+                });
+            }
+            catch
+            {
+            }
         }
     }
 }
+

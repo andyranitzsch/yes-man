@@ -1,21 +1,16 @@
 # ClaudeGate
 
-A standalone Windows tray app that auto-approves selected Claude Code permission requests using Claude Code's native `PermissionRequest` hook. It does **not** click windows or send keystrokes.
+Standalone Windows tray app and always-on-top overlay that auto-accepts Orca prompts that would otherwise wait for a person.
 
-## Contents
-
-- **ClaudeGate** (this folder): policy-based auto-approval for Claude Code permission prompts via Claude Code's native `PermissionRequest` hook.
-- **[OrcaEnter](orca-enter/)**: standalone Windows tray app and overlay that auto-accepts waiting Orca prompts (terminal Enter via terminal handle; chat approval cards via UI Automation).
-  - Source: [`orca-enter/`](orca-enter/)
-  - Release: <https://github.com/andyranitzsch/claude-gate/releases/tag/orca-enter-v0.1.0>
+Single purpose: watch Orca for agents in state `blocked` or `waiting`, then accept the prompt.
 
 ## Download
 
-- Latest ClaudeGate release: <https://github.com/andyranitzsch/claude-gate/releases/latest>
+- Latest release: <https://github.com/andyranitzsch/claude-gate/releases/latest>
 - Direct exe: <https://github.com/andyranitzsch/claude-gate/releases/latest/download/ClaudeGate.exe>
 - Checksum: <https://github.com/andyranitzsch/claude-gate/releases/latest/download/ClaudeGate.exe.sha256>
 
-Release binaries are currently unsigned; verify the SHA-256 checksum after download:
+Release binary is unsigned; verify the SHA-256 checksum after download:
 
 ```powershell
 Get-FileHash .\ClaudeGate.exe -Algorithm SHA256
@@ -23,139 +18,97 @@ Get-FileHash .\ClaudeGate.exe -Algorithm SHA256
 
 Requires Windows 10/11 with .NET Framework 4.8 (included by default). No admin rights needed.
 
-## Why a hook and not a clicker
+## How it works
 
-- Claude Code sends a `PermissionRequest` JSON payload to the hook when a tool is about to ask for permission.
-- ClaudeGate returns an explicit `allow` decision only when a rule matches and every safety gate passes.
-- The same mechanism works in a terminal, Orca terminal, or Orca chat, because the hook belongs to Claude Code, not to a terminal window.
-- A screen-scraping clicker breaks when the UI changes and can approve the wrong dialog. This design never looks at the screen.
+ClaudeGate polls the public Orca CLI:
 
-## Safety model
+```powershell
+orca agent list --json
+```
 
-Default state after first launch: **auto-approve OFF**, **dry-run ON**, hook **not installed**.
+Agents in state `blocked` or `waiting` mean Orca needs a person. ClaudeGate handles them by kind:
 
-ClaudeGate returns `allow` only when all of these are true:
+- **Terminal agent** (Claude Code, Codex, etc. in an Orca terminal): resolves the terminal handle from `orca terminal list --json` using the agent's `paneKey` (`tabId:leafId`) and runs `orca terminal send --terminal <handle> --enter`. Works in background tabs without stealing focus.
+- **Chat agent** (Orca structured chat / approval card): activates the agent's worktree, invokes the matching chat tab through Windows UI Automation, then invokes the approval card's `Allow` button (prefers `Allow`; falls back to `Allow for this session` or `Approve...`). Chat cards do not accept plain Enter, so ClaudeGate clicks the button instead.
+- If the prompt remains pending, retries up to 5 times, 2.5 seconds apart. When the prompt clears, the agent is forgotten so the next prompt gets a fresh action.
 
-1. The hook is installed and Claude Code is asking for permission (not another hook event).
-2. `policy.json` has `enabled: true`.
-3. `paused` is `false` and `dryRun` is `false`.
-4. The tray app wrote a heartbeat in the last 20 seconds. If the tray app is closed, crashed, or killed, the hook falls back to Claude's normal prompt within 20 seconds.
-5. The request passes the built-in guards and matches an enabled rule.
+No admin rights needed. No Orca plugin. No files in the Orca install folder are touched.
 
-Fail-safe behavior:
+## Warning
 
-- Any parse error, timeout, missing file, invalid regex, or exception produces **no stdout and exit code 0**, which leaves Claude's prompt in place. Errors are never treated as approval.
-- Built-in never-allow tools: `AskUserQuestion`, `ExitPlanMode`, `EnterPlanMode`.
-- Bash requests containing shell composition or substitution (`; & | > <` backtick `$ ( ) { }`, CR/LF) are never auto-approved. Only simple commands are eligible.
-- Built-in Bash deny patterns always win over rules (for example `rm`, `del`, `sudo`, `git push`, `git reset`, `git clean`, `git checkout`, `curl`, `wget`, `npm publish`, `eval`, `exec`, `iex`, `Remove-Item`, `reg delete`).
-- File tools are limited to the session `cwd`. Paths outside it are rejected. Reparse points/junctions inside the path are rejected.
-- Built-in file deny paths: `.env*`, `.git/`, `.ssh/`, `*.pem`, `*.key`, `*.pfx`, `*.p12`, `id_rsa`, `id_ed25519`, credentials files, `.npmrc`, `.netrc`. Writes/edits under `.claude/` and `.orca/` are also denied.
-- A Claude deny rule still wins over a hook allow (Claude Code behavior). A hook allow cannot override a deny rule.
+This is intentionally blunt. It accepts whichever prompt Orca reports as blocked or waiting, including:
 
-## Rules
+- destructive shell commands
+- file writes or deletes
+- plan approval
+- questions with a default choice
+- anything else Orca shows as blocked or waiting
 
-Rules live in `%LOCALAPPDATA%\ClaudeGate\policy.json` and are edited in the tray window.
+Pause from the overlay pill, tray menu, or main window. Check the activity log.
 
-A rule has:
+Start with `CLAUDE_GATE_DRY_RUN=1` to verify detection without clicking or sending any key:
 
-- `enabled`: on/off
-- `tool`: exact tool name, or pipe-separated names (`Read|Edit|Write`)
-- `pattern`: .NET regex tested against the rule subject
-- `note`: free text
-
-Rule subjects:
-
-| Tool | Subject |
-| --- | --- |
-| `Bash` | Full trimmed command, simple commands only |
-| `Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit` | Workspace-relative path with `/` separators |
-| Other tools (for example MCP tools) | Compact JSON of `tool_input` |
-
-Default rules, shipped disabled at the master-switch level:
-
-- `git-read`: `^git (status|diff|log|branch|show|rev-parse)(\s|$)` on `Bash`
-- `npm-check`: `^npm (test|run lint|run build|run typecheck)(\s|$)` on `Bash`
-- `workspace-files`: `^.+$` on `Read|Edit|Write` (still subject to built-in deny paths and workspace boundary)
+```powershell
+$env:CLAUDE_GATE_DRY_RUN = '1'
+.\dist\ClaudeGate.exe
+Remove-Item Env:\CLAUDE_GATE_DRY_RUN
+```
 
 ## Files
 
-Stored in `%LOCALAPPDATA%\ClaudeGate\`:
+- `dist\ClaudeGate.exe` - portable app, Windows 10/11, .NET Framework 4.8 (included by default)
+- Activity log: `%LOCALAPPDATA%\ClaudeGate\activity.log`
+- Settings: `%LOCALAPPDATA%\ClaudeGate\settings.json`
+- Crash log: `%LOCALAPPDATA%\ClaudeGate\crash.log`
 
-- `policy.json` - master switches and rules
-- `audit.jsonl` - rotating local decision log (5 MB x 2); includes the matched subject truncated to 500 characters
-- `heartbeat` - updated every 3 seconds while the tray app runs; deleted on clean exit
+Environment overrides:
 
-Claude settings edited on install:
+- `CLAUDE_GATE_CLI` - path to `orca.exe` / `orca.cmd` if not on PATH or in the default install folder
+- `CLAUDE_GATE_HOME` - data folder override
+- `CLAUDE_GATE_DRY_RUN=1` - log `would-press` instead of acting
 
-- `%USERPROFILE%\.claude\settings.json`
-- Backup: `settings.json.claudegate.bak`
-- Only the hook entry whose `command` points at `ClaudeGate.exe` is added or removed. Existing hooks are preserved.
-- Install path in settings is the path of the running exe. Build/run the app from its final folder before installing the hook.
+## Use
 
-## Usage
-
-1. Run `dist\ClaudeGate.exe`. The tray window opens.
-2. Optional: check **Start with Windows**.
-3. Click **Install hook**. Back up Claude settings first (done automatically).
-4. Keep **Dry-run** checked and **Enable auto-approve** unchecked at first. Use Claude Code normally and inspect the **Activity** tab.
-5. When the matched requests look right, turn off **Dry-run** and check **Enable auto-approve**.
-6. Use **Paused** or tray menu -> Pause as a kill switch. Closing the tray window also stops approvals after the heartbeat expires.
+1. Run `dist\ClaudeGate.exe`.
+2. Keep the overlay pill visible. Drag it anywhere; click Pause to stop.
+3. Optional: check `Start with Windows`; minimize the window to tray.
+4. Trigger one harmless prompt while in dry-run to confirm `would-press` appears.
+5. Run normally. Watch the Activity grid or `activity.log`.
+6. Pause/exit the app to stop all auto-approval behavior.
 
 CLI helpers:
 
 ```powershell
-dist\ClaudeGate.exe install
-dist\ClaudeGate.exe uninstall
-dist\ClaudeGate.exe status
-dist\ClaudeGate.exe hook   # used by Claude Code; reads hook JSON on stdin
+dist\ClaudeGate.exe --scan      # print waiting agents as JSON; acts on nothing
+dist\ClaudeGate.exe --version
 ```
+
+## Live verified
+
+Tested on Orca 1.4.321 on Windows with a temporary folder workspace and a project-local `permissions.ask` rule for `Bash(echo *)`:
+
+- Claude Code terminal TUI `Do you want to proceed?` prompt: ClaudeGate resolved the terminal handle and sent Enter. Prompt cleared, `echo orca-enter-test-2` ran, and the log recorded `press` then `cleared`.
+- Orca chat approval card `Allow Bash?` (Claude Code structured chat): ClaudeGate activated the workspace, focused the waiting chat tab, and clicked `Allow` through UI Automation. Card cleared, command ran, and the log recorded `press` then `cleared`.
+- Re-verified on the chat UI with a focused chat tab (`echo orca-chat-ui-verify`) and with a background chat launched without focus (`echo orca-chat-bg-verify`). Screenshot confirmed the chat showed `You allowed Bash` and printed the command output.
 
 ## Build
 
-No SDK or NuGet packages are required. Uses the built-in .NET Framework 4.8 compiler.
-
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-tests.ps1
 ```
 
-Output: `dist\ClaudeGate.exe`.
+Uses the built-in .NET Framework 4.8 compiler and WPF UI Automation assemblies. No SDK, no NuGet.
 
-The exe carries version info (product `ClaudeGate`, version `0.2.0`), an embedded app icon, and a manifest with `asInvoker` (no elevation), per-monitor DPI awareness, and Windows 10/11 compatibility.
+## Limitations
 
-## Signing
-
-No trusted code-signing certificate is present on the development machine by default, so the shipped exe is unsigned until signed with your certificate. A self-signed certificate does not satisfy SmartScreen or antivirus reputation and can look more suspicious; do not distribute a self-signed build.
-
-Use a publicly trusted code-signing certificate (OV or EV from a CA, or Azure Trusted Signing). Import it into `Cert:\CurrentUser\My` with its private key, then:
-
-```powershell
-# Certificate in Cert:\CurrentUser\My
-.\build.ps1 -Thumbprint <SHA1-THUMBPRINT>
-
-# PFX file; keep the password out of shell history
-$env:CLAUDE_GATE_PFX_PASSWORD = '<password>'
-.\build.ps1 -PfxPath C:\secure\codesign.pfx
-Remove-Item Env:\CLAUDE_GATE_PFX_PASSWORD
-```
-
-The build signs with SHA-256 and an RFC 3161 timestamp (`http://timestamp.digicert.com` by default, override with `-TimestampServer`), then verifies with `Get-AuthenticodeSignature`. A signature is only useful on target PCs when the certificate chains to a trusted root and has code-signing EKU. OV certificates build SmartScreen reputation over time; EV certificates get immediate reputation.
-
-After signing, check:
-
-```powershell
-Get-AuthenticodeSignature .\dist\ClaudeGate.exe | Format-List Status, SignerCertificate
-```
-
-Expect `Status : Valid` on a machine that trusts the issuer. Also submit the signed exe to Panda's false-positive form if Panda still flags it, and to Microsoft Security Intelligence if Defender flags it.
-
-## Limitations and open items
-
-- Hook allow decisions in Orca structured chat need an end-to-end live test. Claude Code docs say `PermissionRequest` hooks run alongside the SDK `canUseTool` host and whichever decides first applies.
-- Bash matching is deliberately conservative: compound commands, pipes, redirects, and substitutions are left for Claude's prompt.
-- The audit log stores command text locally. Do not enable rules on commands that contain secrets you do not want written to `audit.jsonl`.
-- Release builds are unsigned until a trusted code-signing certificate is configured. Windows SmartScreen and some antivirus products may warn or block on first run.
-- No literal UI clicker. If a prompt comes from something other than Claude Code's `PermissionRequest` event (for example an Orca-specific dialog that does not go through Claude Code hooks), this app will not answer it.
+- Detection uses `orca agent list --json`; polling interval is 700 ms. A prompt shorter than that can be missed.
+- `blocked`/`waiting` covers permission prompts, questions, and other waiting states.
+- Chat approval clicking depends on Orca's current UI Automation names (`Allow`, `Allow for this session`, `Deny`, title-bearing tab buttons). Orca UI changes can break the name matching; check the log for `press-failed` and retry.
+- Multiple pending chat tabs are handled one at a time as each is focused/clicked on a retry tick.
+- Unsigned build. Antivirus or AppLocker may block; no admin workaround.
+- No code signing certificate configured.
 
 ## License
 
-This is free and unencumbered software released into the public domain under the [Unlicense](LICENSE).
+Public domain under the [Unlicense](LICENSE).

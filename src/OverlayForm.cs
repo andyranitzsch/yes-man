@@ -1,9 +1,9 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-namespace OrcaEnter
+namespace ClaudeGate
 {
     /// <summary>Small always-on-top status pill with a pause/resume button; drag it anywhere.</summary>
     internal sealed class OverlayForm : Form
@@ -22,7 +22,7 @@ namespace OrcaEnter
 
         public OverlayForm(Action onToggle)
         {
-            Text = "OrcaEnter";
+            Text = "ClaudeGate";
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             TopMost = true;
@@ -51,7 +51,7 @@ namespace OrcaEnter
             label.Font = new Font("Segoe UI", 9f, FontStyle.Regular);
             label.TextAlign = ContentAlignment.MiddleLeft;
             label.Padding = new Padding(10, 0, 0, 0);
-            label.Text = "OrcaEnter";
+            label.Text = "ClaudeGate";
             label.Cursor = Cursors.SizeAll;
             label.MouseDown += OnDragMouseDown;
             MouseDown += OnDragMouseDown;
@@ -75,3 +75,4 @@ namespace OrcaEnter
         }
     }
 }
+
