@@ -2,9 +2,16 @@
 
 A standalone Windows tray app that auto-approves selected Claude Code permission requests using Claude Code's native `PermissionRequest` hook. It does **not** click windows or send keystrokes.
 
+## Contents
+
+- **ClaudeGate** (this folder): policy-based auto-approval for Claude Code permission prompts via Claude Code's native `PermissionRequest` hook.
+- **[OrcaEnter](orca-enter/)**: standalone Windows tray app and overlay that auto-accepts waiting Orca prompts (terminal Enter via terminal handle; chat approval cards via UI Automation).
+  - Source: [`orca-enter/`](orca-enter/)
+  - Release: <https://github.com/andyranitzsch/claude-gate/releases/tag/orca-enter-v0.1.0>
+
 ## Download
 
-- Latest release: <https://github.com/andyranitzsch/claude-gate/releases/latest>
+- Latest ClaudeGate release: <https://github.com/andyranitzsch/claude-gate/releases/latest>
 - Direct exe: <https://github.com/andyranitzsch/claude-gate/releases/latest/download/ClaudeGate.exe>
 - Checksum: <https://github.com/andyranitzsch/claude-gate/releases/latest/download/ClaudeGate.exe.sha256>
 
